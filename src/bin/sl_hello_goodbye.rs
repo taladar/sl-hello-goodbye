@@ -34,7 +34,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use chumsky::text::whitespace;
 use redb::{ReadableDatabase as _, ReadableTable as _};
 use tracing::instrument;
 use tracing_subscriber::{
@@ -43,10 +42,7 @@ use tracing_subscriber::{
 };
 
 use ariadne::{Color, Fmt as _, Label, Report, ReportKind, Source};
-use chumsky::{
-    IterParser as _, Parser,
-    prelude::{any, end, just},
-};
+use chumsky::Parser as _;
 
 /// describes the redb table to store the last seen time
 /// the key string is the avatar legacy name, the other one is
@@ -230,50 +226,21 @@ fn avatar_log_dir(avatar_name: &str) -> Result<PathBuf, crate::Error> {
     Ok(home_dir.join(".firestorm/").join(avatar_dir_name))
 }
 
-/// replacement for take_until combinator in old chumsky versions
-macro_rules! take_until {
-    ($p:expr) => {
-        any()
-            .and_is($p.not())
-            .repeated()
-            .collect::<String>()
-            .then($p)
-    };
-}
+/// phrases which welcome somebody at the start of a message
+const WELCOMES: &[&str] = &["hi", "hello", "hallo", "ahoy", "wb", "welcome back"];
 
-/// parse a chat line as a welcome greeting and return the names of the greeted people
-///
-/// # Errors
-///
-/// returns an error if the parser fails
-fn welcome_greeting_parser<'src>()
--> impl Parser<'src, &'src str, Vec<String>, chumsky::extra::Err<chumsky::error::Rich<'src, char>>>
-{
-    just("hi")
-        .or(just("hello"))
-        .or(just("hallo"))
-        .or(just("ahoy"))
-        .or(just("wb"))
-        .or(just("welcome back"))
-        .ignore_then(whitespace())
-        .ignore_then(
-            take_until!(
-                just(",")
-                    .or(just("and"))
-                    .or(just("und"))
-                    .or(just("\n").or(end().to("")))
-                    .rewind()
-            )
-            .map(|(s, _)| s.trim().to_string())
-            .separated_by(
-                just(",")
-                    .or(just("and"))
-                    .or(just("und"))
-                    .or(just("\n"))
-                    .ignored(),
-            )
-            .collect::<Vec<_>>(),
-        )
+/// the names of the people welcomed by a chat message, empty if it does not
+/// welcome anybody by name
+fn welcomed_names(message: &str) -> Vec<String> {
+    // the names in "hello Lark, how are you?" are wanted too
+    let tokens = tokenize(&message.replace('?', "."));
+    let Some(length) = match_phrase(&tokens, WELCOMES) else {
+        return Vec::new();
+    };
+    let greeted = tokens_from(&tokens, length)
+        .split(|token| token == CLAUSE_END)
+        .next();
+    split_names(greeted.unwrap_or_default())
 }
 
 /// write last seen timestamp to redb database
@@ -2144,21 +2111,16 @@ async fn do_stuff() -> Result<(), crate::Error> {
         }) = parsed_line
         {
             if *name == clean_avatar_name {
-                let lc_message = message.to_lowercase();
-                if let Ok(greeted) = welcome_greeting_parser().parse(&lc_message).into_result() {
-                    tracing::debug!("Found welcoming greeting greeting\n{:#?}", greeted);
-                    for greeted in greeted {
-                        let greeted = greeted.to_lowercase();
-                        let mut to_remove = Vec::new();
-                        for name in notify_handles.keys() {
-                            if name.contains(&greeted) {
-                                to_remove.push(name.to_string());
-                            }
-                        }
-                        for name in to_remove {
-                            if let Some(notify_handle) = notify_handles.remove(&name) {
-                                notify_handle.close();
-                            }
+                for greeted in welcomed_names(message) {
+                    tracing::debug!("Found welcoming greeting for {greeted}");
+                    let to_remove: Vec<String> = notify_handles
+                        .keys()
+                        .filter(|name| is_name_of(&greeted, name))
+                        .cloned()
+                        .collect();
+                    for name in to_remove {
+                        if let Some(notify_handle) = notify_handles.remove(&name) {
+                            notify_handle.close();
                         }
                     }
                 }
@@ -2868,72 +2830,21 @@ mod test {
         Ok(())
     }
 
-    #[tokio::test]
-    #[tracing_test::traced_test]
-    async fn test_welcome_greeting_parser_one_avatar() -> Result<(), Error> {
-        match welcome_greeting_parser().parse("hello john").into_result() {
-            Ok(parsed) => {
-                assert_eq!(parsed, ["john"]);
-            }
-            Err(e) => {
-                for err in &e {
-                    tracing::error!("{}", err);
-                }
-                return Err(crate::Error::ChatLogLineParseError(ChumskyError {
-                    description: "welcome greeting".to_string(),
-                    source: "hello john".to_string(),
-                    errors: e,
-                }));
-            }
+    #[test]
+    fn test_welcomed_names() {
+        for (message, expected) in [
+            ("hello john", vec!["john"]),
+            ("hello john and paul", vec!["john", "paul"]),
+            ("hello john, paul and mary", vec!["john", "paul", "mary"]),
+            ("Hallo John und Mary!", vec!["john", "mary"]),
+            ("wb Brandy", vec!["brandy"]),
+            ("welcome back Andy & Sandy :)", vec!["andy", "sandy"]),
+            ("hello john, how are you?", vec!["john", "how are you"]),
+            ("hello", vec![]),
+            ("history is fun", vec![]),
+            ("john said hello", vec![]),
+        ] {
+            assert_eq!(welcomed_names(message), expected, "names in {message:?}");
         }
-        Ok(())
-    }
-
-    #[tokio::test]
-    #[tracing_test::traced_test]
-    async fn test_welcome_greeting_parser_two_avatars() -> Result<(), Error> {
-        match welcome_greeting_parser()
-            .parse("hello john and paul")
-            .into_result()
-        {
-            Ok(parsed) => {
-                assert_eq!(parsed, ["john", "paul"]);
-            }
-            Err(e) => {
-                for err in &e {
-                    tracing::error!("{}", err);
-                }
-                return Err(crate::Error::ChatLogLineParseError(ChumskyError {
-                    description: "welcome greeting two avatars".to_string(),
-                    source: "hello john and paul".to_string(),
-                    errors: e,
-                }));
-            }
-        }
-        Ok(())
-    }
-
-    #[tokio::test]
-    #[tracing_test::traced_test]
-    async fn test_welcome_greeting_parser_three_avatars() -> Result<(), Error> {
-        match welcome_greeting_parser()
-            .parse("hello john, paul and mary")
-            .into_result()
-        {
-            Ok(parsed) => {
-                assert_eq!(parsed, ["john", "paul", "mary"]);
-            }
-            Err(e) => {
-                for err in &e {
-                    tracing::error!("{}", err);
-                }
-                return Err(crate::Error::ChatLogLineParseError(ChumskyError {
-                    description: "welcome greeting three avatars".to_string(),
-                    source: "hello john, paul and mary".to_string(),
-                    errors: e,
-                }));
-            }
-        }
-        Ok(())
     }
 }
