@@ -25,7 +25,8 @@ care everyone who is leaving") are ignored since they are usually said by people
 who stay. So are brb, afk and relog.
 
 The notification is closed when you say goodbye to the person by name, when you
-say goodbye without using a name or to everyone, or when the person leaves.
+say goodbye without using a name or to everyone, when the person leaves or when
+they say that they are staying after all ("nvm, staying a bit longer").
 
 English, German, Dutch, French, Spanish, Italian and Portuguese phrases are
 recognized.

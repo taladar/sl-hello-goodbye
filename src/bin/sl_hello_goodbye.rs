@@ -1141,6 +1141,72 @@ const THOSE_LEAVING: &str = "<those leaving>";
 /// number of words up to which something is regarded as a name
 const NAME_LENGTH: usize = 4;
 
+/// phrases with which somebody takes back that they are leaving
+const RETRACTIONS: &[&str] = &[
+    "jk",
+    "just kidding",
+    "changed my mind",
+    "staying a bit",
+    "staying a little",
+    "staying longer",
+    "staying for",
+    "im staying",
+    "i am staying",
+    "nvm staying",
+    "nevermind staying",
+    "i stay",
+    "ill stay",
+    "will stay",
+    "have to stay",
+    "gotta stay",
+    "need to stay",
+    "stay a bit longer",
+    "stay a bit more",
+    "stay a little longer",
+    "not leaving",
+    "cant leave",
+    "still here for",
+    "still here a bit",
+    // German
+    "ich bleib noch",
+    "ich bleibe noch",
+    "bleib noch",
+    "bleibe noch",
+    "bleib doch noch",
+    // Dutch
+    "ik blijf nog",
+    // French
+    "je reste",
+    // Spanish
+    "me quedo",
+    // Italian
+    "resto ancora",
+    "rimango",
+];
+
+/// words which show that a clause with one of the [`RETRACTIONS`] is not about
+/// the speaker staying, for example in "wish I could stay a bit longer"
+const NOT_RETRACTING: &[&str] = &[
+    "wish", "would", "wouldve", "could", "can", "feel", "thought", "if", "you", "your", "he",
+    "she", "they", "who", "was",
+];
+
+/// determine if somebody who announced that they are leaving takes it back
+fn is_retraction(message: &str) -> bool {
+    let tokens = tokenize(message);
+    tokens
+        .split(|token| token == CLAUSE_END)
+        .filter(|clause| {
+            !clause
+                .iter()
+                .any(|token| NOT_RETRACTING.contains(&token.as_str()))
+        })
+        .any(|clause| {
+            (0..clause.len())
+                .any(|position| match_phrase(tokens_from(clause, position), RETRACTIONS).is_some())
+        })
+}
+
 /// what a chat message says about its speaker or others leaving
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Farewell {
@@ -1798,7 +1864,16 @@ impl GoodbyeTracker {
     ) -> Option<GoodbyeAction> {
         let key = name.to_lowercase();
         let entered = *self.in_range.get(&key)?;
-        let farewell = classify_farewell(message)?;
+        let farewell = classify_farewell(message);
+        if !matches!(farewell, Some(Farewell::Leaving | Farewell::Group))
+            && self.waiting.contains(&key)
+            && is_retraction(message)
+        {
+            tracing::debug!("{name} is not leaving after all");
+            self.waiting.remove(&key);
+            return Some(GoodbyeAction::Close(key));
+        }
+        let farewell = farewell?;
         tracing::debug!("Found farewell by {name}: {farewell:?}");
         let is_reply = self.last_farewell.as_ref().is_some_and(|(speaker, time)| {
             *speaker != key && is_within(*time, timestamp, REPLY_TIME)
@@ -2588,6 +2663,61 @@ mod test {
                 "{own}"
             );
         }
+    }
+
+    #[test]
+    fn test_is_retraction() {
+        for (message, expected) in [
+            ("nvm staying a bit longer lol", true),
+            ("I stay a little longer", true),
+            ("but will stay a bit more", true),
+            ("nevermind...Have to stay for this one", true),
+            ("oh wait...not leaving during this song", true),
+            ("can't leave with this song going lol", true),
+            ("still here for at least 15 mins", true),
+            ("JK!", true),
+            ("ich bleib noch ein bisschen", true),
+            ("wish I could stay", false),
+            ("would have loved to stay a bit longer", false),
+            ("thought I would get to stay longer", false),
+            ("feel free to stay as long as you like", false),
+            ("I have to run, but stay and party", false),
+            ("are you staying a bit longer?", false),
+            ("stay safe", false),
+            ("I love this song", false),
+        ] {
+            assert_eq!(is_retraction(message), expected, "{message:?}");
+        }
+    }
+
+    #[test]
+    fn test_goodbye_closed_by_retraction() {
+        let mut tracker = tracker_with_lark_and_brandy();
+        assert_eq!(
+            track(
+                &mut tracker,
+                &[
+                    (600, "Brandy Resident", "bye all"),
+                    (605, "Birdy (Lark Resident)", "I'm staying a bit longer"),
+                ]
+            ),
+            [],
+            "said by somebody else"
+        );
+        assert_eq!(
+            track(
+                &mut tracker,
+                &[(610, "Brandy Resident", "nvm, I'll stay a bit longer")]
+            ),
+            [GoodbyeAction::Close("brandy resident".to_string())]
+        );
+        assert!(
+            shows(
+                &track(&mut tracker, &[(700, "Brandy Resident", "ok, bye all")]),
+                "Brandy Resident"
+            ),
+            "leaving after all"
+        );
     }
 
     #[test]
