@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "sl-hello-goodbye"
-version = "0.4.11"
+version = "0.5.0"
 dependencies = [
  "ariadne",
  "chumsky",

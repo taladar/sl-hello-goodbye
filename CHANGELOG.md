@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0 - 2026-12-30 22:27:11Z
+
+### 🚀 Features
+
+- Notify when somebody is about to leave
+- Close the goodbye notification if somebody stays after all
+
+### 🐛 Bug Fixes
+
+- Do not split names containing "and" in greetings
+
+### ⚙️ Miscellaneous Tasks
+
+- *(dependencies)* Update dependencies
+
 ## 0.4.11 - 2026-12-30 14:20:57Z
 
 ### ⚙️ Miscellaneous Tasks
