@@ -1,0 +1,12 @@
+[default.extend-words]
+# German, French and Portuguese words in the farewell phrases
+alle = "alle"
+maintenant = "maintenant"
+saem = "saem"
+vai = "vai"
+# English words in the farewell phrases, which are compared without apostrophes
+theyre = "theyre"
+whos = "whos"
+youre = "youre"
+# common misspelling of "those" in chat
+thos = "thos"
