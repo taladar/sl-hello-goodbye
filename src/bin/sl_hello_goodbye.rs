@@ -229,18 +229,39 @@ fn avatar_log_dir(avatar_name: &str) -> Result<PathBuf, crate::Error> {
 /// phrases which welcome somebody at the start of a message
 const WELCOMES: &[&str] = &["hi", "hello", "hallo", "ahoy", "wb", "welcome back"];
 
-/// the names of the people welcomed by a chat message, empty if it does not
-/// welcome anybody by name
-fn welcomed_names(message: &str) -> Vec<String> {
+/// who is welcomed by a chat message
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Welcome {
+    /// everyone in the room, like "hello" or "hello everyone"
+    Everyone,
+    /// the people with these names
+    Named(Vec<String>),
+}
+
+impl Welcome {
+    /// check if the avatar with this name is welcomed
+    fn includes(&self, avatar_name: &str) -> bool {
+        match self {
+            Self::Everyone => true,
+            Self::Named(names) => names.iter().any(|name| is_name_of(name, avatar_name)),
+        }
+    }
+}
+
+/// determine who is welcomed by a chat message, if anybody
+fn classify_welcome(message: &str) -> Option<Welcome> {
     // the names in "hello Lark, how are you?" are wanted too
     let tokens = tokenize(&message.replace('?', "."));
-    let Some(length) = match_phrase(&tokens, WELCOMES) else {
-        return Vec::new();
-    };
+    let length = match_phrase(&tokens, WELCOMES)?;
     let greeted = tokens_from(&tokens, length)
         .split(|token| token == CLAUSE_END)
-        .next();
-    split_names(greeted.unwrap_or_default())
+        .next()
+        .unwrap_or_default();
+    if greeted.is_empty() || clause_has_group(greeted, 0) {
+        Some(Welcome::Everyone)
+    } else {
+        Some(Welcome::Named(split_names(greeted)))
+    }
 }
 
 /// write last seen timestamp to redb database
@@ -2186,11 +2207,11 @@ async fn do_stuff() -> Result<(), crate::Error> {
         }) = parsed_line
         {
             if *name == clean_avatar_name {
-                for greeted in welcomed_names(message) {
-                    tracing::debug!("Found welcoming greeting for {greeted}");
+                if let Some(welcome) = classify_welcome(message) {
+                    tracing::debug!("Found welcoming greeting: {welcome:?}");
                     let to_remove: Vec<String> = notify_handles
                         .keys()
-                        .filter(|name| is_name_of(&greeted, name))
+                        .filter(|name| welcome.includes(name))
                         .cloned()
                         .collect();
                     for name in to_remove {
@@ -2961,7 +2982,33 @@ mod test {
     }
 
     #[test]
-    fn test_welcomed_names() {
+    fn test_classify_welcome_everyone() {
+        for message in [
+            "hello",
+            "Hello!",
+            "Hallo",
+            "Ahoy :)",
+            "hi",
+            "hello. Nice place",
+            "Hello everyone",
+            "hallo zusammen!",
+            "hello John and everyone",
+        ] {
+            let welcome = classify_welcome(message);
+            assert_eq!(welcome, Some(Welcome::Everyone), "welcome in {message:?}");
+            assert!(welcome.is_some_and(|welcome| welcome.includes("lark resident")));
+        }
+    }
+
+    #[test]
+    fn test_classify_welcome_nobody() {
+        for message in ["", "history is fun", "john said hello"] {
+            assert_eq!(classify_welcome(message), None, "welcome in {message:?}");
+        }
+    }
+
+    #[test]
+    fn test_classify_welcome_named() {
         for (message, expected) in [
             ("hello john", vec!["john"]),
             ("hello john and paul", vec!["john", "paul"]),
@@ -2970,11 +3017,14 @@ mod test {
             ("wb Brandy", vec!["brandy"]),
             ("welcome back Andy & Sandy :)", vec!["andy", "sandy"]),
             ("hello john, how are you?", vec!["john", "how are you"]),
-            ("hello", vec![]),
-            ("history is fun", vec![]),
-            ("john said hello", vec![]),
         ] {
-            assert_eq!(welcomed_names(message), expected, "names in {message:?}");
+            let expected = Welcome::Named(expected.into_iter().map(String::from).collect());
+            assert!(!expected.includes("lark resident"));
+            assert_eq!(
+                classify_welcome(message),
+                Some(expected),
+                "welcome in {message:?}"
+            );
         }
     }
 }

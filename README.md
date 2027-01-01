@@ -7,7 +7,8 @@ and similar for goodbyes
 ## Hello
 
 A notification is shown when somebody enters chat range. It is closed when you
-greet them by name or when they leave.
+greet them by name, when you say hello without using a name or to everyone, or
+when they leave.
 
 ## Goodbye
 
