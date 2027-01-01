@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2 - 2027-01-01 18:35:50Z
+
+### 🐛 Bug Fixes
+
+- Close all hello notifications on a greeting without a name
+
 ## 0.5.1 - 2027-01-01 12:43:34Z
 
 ### ⚙️ Miscellaneous Tasks
